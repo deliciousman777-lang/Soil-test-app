@@ -322,9 +322,11 @@
     const id=esc(test.id);
     const sample=esc(test.sample||'試料名未入力');
     const count=meaningfulCount(test.draftFields);
+    const containerNo=String(test.draftFields?.sampleContainerNo ?? test.sampleContainerNo ?? '').trim();
+    const containerLabel=test.type==='particleDensity' ? `<p><strong>試料容器 No. ${esc(containerNo || '未入力')}</strong></p>` : '';
     const saved=test.draftSavedAt||test.updatedAt||test.createdAt;
     const when=saved?new Date(saved).toLocaleString('ja-JP'):'';
-    return `<div class="card-title-row"><div><p class="test-kind">${esc(cfg?.name||'試験データ')}</p><h3>${sample}</h3><p>${esc(when)} ｜ <strong style="color:#9a6700">途中保存</strong></p></div><button type="button" class="edit-btn" ${cfg?.editAttr||'data-edit-draft'}="${id}">続き</button></div><div class="value" style="font-size:22px;color:#9a6700">入力途中 <small>${count}項目保存</small></div><div class="meta"><span>あとで続きから入力できます</span></div>`;
+    return `<div class="card-title-row"><div><p class="test-kind">${esc(cfg?.name||'試験データ')}</p><h3>${sample}</h3>${containerLabel}<p>${esc(when)} ｜ <strong style="color:#9a6700">途中保存</strong></p></div><button type="button" class="edit-btn" ${cfg?.editAttr||'data-edit-draft'}="${id}">続き</button></div><div class="value" style="font-size:22px;color:#9a6700">入力途中 <small>${count}項目保存</small></div><div class="meta"><span>あとで続きから入力できます</span></div>`;
   }
 
   if(typeof renderMoistureCard==='function'){

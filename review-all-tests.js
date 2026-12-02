@@ -38,7 +38,7 @@
 
   function particleDensityHtml(test){
     const rows=(test.measurements||[]).map((r,i)=>`<tr><th>測定 ${i+1}</th><td>${esc(r.pycnometerNo||r.containerNo||'—')}</td><td>${num(r.mb1)} g</td><td>${num(r.t1,1)} ℃</td><td>${num(r.ms)} g</td><td>${num(r.ma1)} g</td><td><strong>${num(r.rhoS,3)} Mg/m³</strong></td></tr>`).join('');
-    return `${meta(test)}<div class="review-summary"><div><span>平均土粒子密度</span><strong>${num(test.particleDensityAverage,3)}</strong><small>Mg/m³</small></div><div><span>測定数</span><strong>${test.measurements?.length||0}</strong></div><div><span>状態</span><strong>${test.updatedAt?'訂正済':'保存済'}</strong></div></div><section class="review-section"><h3>測定値</h3><div class="table-wrap"><table class="review-table"><thead><tr><th>測定</th><th>ピクノメーターNo.</th><th>mᵦ</th><th>温度 T</th><th>炉乾燥質量 mₛ</th><th>mₐ(T)</th><th>ρₛ</th></tr></thead><tbody>${rows||'<tr><td colspan="7">測定値がありません</td></tr>'}</tbody></table></div></section>${note()}`;
+    return `${meta(test)}<p class="review-meta">試料容器 No.：${esc(test.sampleContainerNo || "未入力")}</p><div class="review-summary"><div><span>平均土粒子密度</span><strong>${num(test.particleDensityAverage,3)}</strong><small>Mg/m³</small></div><div><span>測定数</span><strong>${test.measurements?.length||0}</strong></div><div><span>状態</span><strong>${test.updatedAt?'訂正済':'保存済'}</strong></div></div><section class="review-section"><h3>測定値</h3><div class="table-wrap"><table class="review-table"><thead><tr><th>測定</th><th>ピクノメーターNo.</th><th>mᵦ</th><th>温度 T</th><th>炉乾燥質量 mₛ</th><th>mₐ(T)</th><th>ρₛ</th></tr></thead><tbody>${rows||'<tr><td colspan="7">測定値がありません</td></tr>'}</tbody></table></div></section>${note()}`;
   }
 
   function atterbergHtml(test){

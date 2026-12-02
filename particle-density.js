@@ -66,6 +66,7 @@
           <button type="button" class="icon-btn" id="particleDensityClose">×</button>
         </div>
         <label>試料名 / No.<input name="sample" required autocomplete="off" placeholder="例：現場発生土" /></label>
+        <label>試料容器 No.（試験前の土が入っている容器）<input name="sampleContainerNo" inputmode="numeric" autocomplete="off" placeholder="例：12（任意）" /></label>
         <p class="hint">各測定は ①ピクノメーターNo. → ②mb → ③温度 → ④ms の順に入力。登録済みの瓶質量・水＋瓶質量・登録温度は自動で呼び出します。</p>
         <div id="particleDensityRows" class="pd-list"></div>
         <div id="particleDensityAverage" class="result-box">平均土粒子密度：— Mg/m³</div>
@@ -251,6 +252,7 @@
     const f=formEl();
     f.reset();
     f.elements.sample.value=test.sample||'';
+    f.elements.sampleContainerNo.value=test.draftFields?.sampleContainerNo ?? test.sampleContainerNo ?? '';
     (test.measurements||[]).slice(0,COUNT).forEach((r,j)=>{
       const i=j+1;
       f.elements[`pycNo_${i}`].value=r.pycnometerNo||r.containerNo||'';
@@ -279,7 +281,7 @@
     const p=currentProject();
     if(!p) return;
     const now=new Date().toISOString();
-    const payload={sample,measurements,particleDensityAverage:avg};
+    const payload={sample,sampleContainerNo:f.elements.sampleContainerNo.value.trim(),measurements,particleDensityAverage:avg};
     if(state.editingTestId){
       const test=p.tests.find(t=>t.id===state.editingTestId&&t.type===TYPE);
       if(!test) return;
@@ -299,7 +301,7 @@
   function renderCard(test) {
     const rows=(test.measurements||[]).map((r,i)=>`<div class="measurement-row"><strong>測定 ${i+1}</strong><span>Pycnometer ${escapeHtml(r.pycnometerNo||'—')}</span><span>${Number(r.rhoS).toFixed(3)} Mg/m³</span></div>`).join('');
     const avg=Number(test.particleDensityAverage);
-    return `<div class="card-title-row"><div><p class="test-kind">土粒子の密度試験</p><h3>${escapeHtml(test.sample)}</h3><p>${new Date(test.createdAt).toLocaleString('ja-JP')}${test.updatedAt?' ｜ 訂正済み':''}</p></div><button type="button" class="edit-btn" data-edit-pd="${escapeHtml(test.id)}">訂正</button></div><div class="value">${Number.isFinite(avg)?avg.toFixed(3):'—'} Mg/m³ <small>平均</small></div><div class="measurement-summary">${rows}</div>`;
+    return `<div class="card-title-row"><div><p class="test-kind">土粒子の密度試験</p><h3>${escapeHtml(test.sample)}</h3><p><strong>試料容器 No. ${escapeHtml(test.sampleContainerNo || "未入力")}</strong></p><p>${new Date(test.createdAt).toLocaleString('ja-JP')}${test.updatedAt?' ｜ 訂正済み':''}</p></div><button type="button" class="edit-btn" data-edit-pd="${escapeHtml(test.id)}">訂正</button></div><div class="value">${Number.isFinite(avg)?avg.toFixed(3):'—'} Mg/m³ <small>平均</small></div><div class="measurement-summary">${rows}</div>`;
   }
 
   const baseRenderMoistureCard=renderMoistureCard;
@@ -345,7 +347,8 @@
         ? test.draftFields?.['pycNo_' + (j + 1)]
         : test.measurements?.[j]?.pycnometerNo || test.measurements?.[j]?.containerNo
       ).filter(v => v !== undefined && v !== null && String(v).trim() !== '');
-      const label = (i + 1) + '. ' + (test.sample || '試料名未入力') +
+      const container = String((test.draft ? test.draftFields?.sampleContainerNo ?? test.sampleContainerNo : test.sampleContainerNo) ?? '').trim();
+      const label = (i + 1) + '. ' + (container ? '容器No. ' + container + ' ｜ ' : '') + (test.sample || '試料名未入力') +
         (bottles.length ? ' ｜ 瓶No. ' + bottles.join('/') : '') +
         (test.draft ? ' ｜ 途中保存' : '');
       const option = document.createElement('option');
