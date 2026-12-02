@@ -14,8 +14,12 @@
     {key:'particleDensity', label:'土粒子の密度', types:['particleDensity']},
     {key:'atterberg', label:'液性・塑性限界', types:['atterberg']},
     {key:'cone-index', label:'コーン指数', types:['cone-index']},
+    {key:'compaction', label:'締固め', types:['compaction']},
+    {key:'unconfined-compression', label:'一軸圧縮試験', types:['unconfined-compression']},
+    {key:'mix-design', label:'配合試験', types:['mix-design']},
   ];
 
+  const hiddenDraftProjects = new Set();
   let primed = false;
   let seen = loadSeen();
   const deviceId = getDeviceId();
@@ -86,11 +90,30 @@
     return {total:plan.length,pending};
   }
 
+  function completionStatus(project){
+    const tests=Array.isArray(project?.tests)?project.tests:[];
+    const drafts=tests.filter(t=>t?.draft);
+    const pending=planStatus(project).pending;
+    return {drafts,pending,hasTests:tests.length>0,canComplete:tests.length>0&&!drafts.length&&!pending.length};
+  }
+
+  // 表示だけ整理し、入力値・試料・試験IDは変更しない。
+  function applyDraftVisibility(project){
+    const hide=hiddenDraftProjects.has(String(project.id));
+    const ids=new Set(completionStatus(project).drafts.map(t=>String(t.id)));
+    document.querySelectorAll('#testList article.card').forEach(card=>{
+      const btn=card.querySelector('.edit-btn');
+      const attr=btn&&[...btn.attributes].find(a=>a.name.startsWith('data-edit-'));
+      card.classList.toggle('completion-hidden-draft',Boolean(hide&&attr&&ids.has(String(attr.value))));
+    });
+  }
+
   function injectStyles(){
     if(document.getElementById('projectCompletionStyle')) return;
     const style = document.createElement('style');
     style.id = 'projectCompletionStyle';
     style.textContent = `
+      #testList .completion-hidden-draft{display:none!important}
       .project-completion-panel{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 16px;padding:13px 14px;border:1px solid var(--line,#dfe7e3);border-radius:15px;background:#fff}
       .project-completion-copy{min-width:0}.project-completion-copy strong{display:block;font-size:13px;color:#24312b}.project-completion-copy small{display:block;margin-top:4px;color:var(--muted,#68766e);font-size:11px;line-height:1.45}
       .project-completion-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.project-completion-btn{white-space:nowrap}.project-completion-btn[disabled]{opacity:.45;cursor:not-allowed}.project-completion-done{color:#087443!important}.completion-badge{display:inline-flex;align-items:center;gap:4px;margin:5px 0 1px;padding:5px 8px;border-radius:999px;background:#e5f5ed;color:#087443;font-size:11px;font-weight:800}
@@ -122,36 +145,41 @@
       if(anchor) anchor.insertAdjacentElement('afterend',holder); else detail.prepend(holder);
     }
 
-    const plan = planStatus(project);
-    const hasTests = Array.isArray(project.tests) && project.tests.length > 0;
-    const pending = plan.pending;
+    const {drafts,pending,hasTests,canComplete}=completionStatus(project);
     const done = Boolean(project.completedAt && completionId(project));
-    const canComplete = hasTests && pending.length === 0 && !project.tests.some(test=>test?.draft);
+    const hide=hiddenDraftProjects.has(String(project.id));
+    const remaining=[drafts.length? `途中保存 ${drafts.length}件`:'',pending.length?`未登録の予定試験：${pending.join('・')}`:''].filter(Boolean).join(' ｜ ');
     const shared = isShared();
     const notificationDefault = ('Notification' in window) && Notification.permission === 'default';
 
     let title = '試験がすべて終わったら完了通知';
     let sub = shared ? '完了すると、同じ共有コードを使っている端末へ通知します。' : '現在は端末保存です。共有をONにすると他の使用者にも届きます。';
-    if(!hasTests) sub = '試験データを1件以上保存すると完了できます。';
-    else if(pending.length) sub = `未完了：${pending.join('・')}`;
-    else if(done){
+    if(done){
       const d = new Date(project.completedAt);
-      title = '✓ 試験完了済み';
-      sub = `${Number.isNaN(d.getTime()) ? '' : d.toLocaleString('ja-JP')}${shared ? ' ｜ 共有端末へ通知済み' : ''}`;
-    }
+      title = remaining ? '✓ 実作業完了（データ要確認）' : '✓ 試験完了済み';
+      sub = `${Number.isNaN(d.getTime()) ? '' : d.toLocaleString('ja-JP')}${shared ? ' ｜ 共有端末へ通知済み' : ''}${remaining?' ｜ '+remaining:''}`;
+    }else if(!hasTests) sub = '試験データを1件以上保存すると完了できます。';
+    else if(remaining) sub = remaining+'。実作業が終了している場合は、データを残したまま手動完了できます。';
 
     holder.innerHTML = `
       <div class="project-completion-copy"><strong class="${done?'project-completion-done':''}">${esc(title)}</strong><small>${esc(sub)}<br>${esc(notificationSupportText())}</small></div>
       <div class="project-completion-actions">
         ${notificationDefault ? '<button type="button" class="ghost" id="enableCompletionNotifications">🔔 通知をON</button>' : ''}
+        ${drafts.length ? `<button type="button" class="ghost" id="toggleCompletionDrafts">${hide?'途中保存を表示':'途中保存を非表示'}（${drafts.length}件）</button>` : ''}
         ${done
           ? '<button type="button" class="ghost" id="cancelProjectCompletion">完了を取消</button>'
-          : `<button type="button" class="primary project-completion-btn" id="completeProjectBtn" ${canComplete?'':'disabled'}>✓ 試験完了・全員に通知</button>`}
+          : `<button type="button" class="primary project-completion-btn" id="completeProjectBtn" ${hasTests?'':'disabled'}>${canComplete?'✓ 試験完了・全員に通知':'実作業完了（手動）'}</button>`}
       </div>`;
 
     document.getElementById('enableCompletionNotifications')?.addEventListener('click',requestNotificationPermission);
     document.getElementById('completeProjectBtn')?.addEventListener('click',completeProject);
     document.getElementById('cancelProjectCompletion')?.addEventListener('click',cancelCompletion);
+    document.getElementById('toggleCompletionDrafts')?.addEventListener('click',()=>{
+      const id=String(project.id);
+      if(hiddenDraftProjects.has(id))hiddenDraftProjects.delete(id);else hiddenDraftProjects.add(id);
+      renderCompletionPanel();
+    });
+    applyDraftVisibility(project);
   }
 
   async function requestNotificationPermission(){
@@ -173,13 +201,18 @@
     let project = null;
     try{project = currentProject();}catch{}
     if(!project) return;
-    const plan = planStatus(project);
-    if(!Array.isArray(project.tests) || project.tests.length === 0 || plan.pending.length || project.tests.some(test=>test?.draft)) return;
-    if(!confirm(`「${project.name}」の試験を完了として、使用者へ通知しますか？`)) return;
+    const {drafts,pending,hasTests,canComplete}=completionStatus(project);
+    if(!hasTests||project.organizedAt||project.completedAt)return;
+    if(!canComplete){
+      const warning=[drafts.length?`途中保存：${drafts.length}件`:'',pending.length?`未登録の予定試験：${pending.join('・')}`:''].filter(Boolean).join('\n');
+      if(!confirm(`「${project.name}」の実際の試験作業は終了していますか？\n${warning}\n\n途中保存は削除せず、未入力の試験結果も完成扱いにはしません。データ要確認として試験完了へ移動し、共有端末へ通知します。`))return;
+    }else if(!confirm(`「${project.name}」の試験を完了として、使用者へ通知しますか？`)) return;
 
     const now = new Date().toISOString();
     const id = makeId();
     project.completedAt = now;
+    if(!canComplete){project.completionManual={at:now,draftIds:drafts.map(t=>String(t.id)),pending:[...pending]};hiddenDraftProjects.add(String(project.id));}
+    else delete project.completionManual;
     project.completedNotificationId = id;
     project.completedByDevice = deviceId;
     project.updatedAt = now;
@@ -196,6 +229,8 @@
     if(!project) return;
     if(!confirm(`「${project.name}」の試験完了を取り消しますか？`)) return;
     delete project.completedAt;
+    delete project.completionManual;
+    hiddenDraftProjects.delete(String(project.id));
     delete project.completedNotificationId;
     delete project.completedByDevice;
     project.updatedAt = new Date().toISOString();
@@ -225,7 +260,7 @@
     try{
       const reg = await navigator.serviceWorker.ready;
       await reg.showNotification('SoilNote｜試験完了',{
-        body:`「${project.name || '工事'}」の試験が完了しました。`,
+        body:`「${project.name || '工事'}」の試験が完了しました。${project.completionManual?'（データ要確認）':''}`,
         icon:'./icons/apple-touch-icon.png',
         badge:'./icons/apple-touch-icon.png',
         tag:`soilnote-project-complete-${completionId(project)}`,
@@ -238,7 +273,8 @@
   }
 
   function notifyRemoteCompletion(project){
-    showToast('✓ 試験完了',`「${project.name || '工事'}」の試験が完了しました。`,project.id);
+    const s=completionStatus(project);
+    showToast('✓ 試験完了',`「${project.name || '工事'}」の試験が完了しました。${s.drafts.length||s.pending.length?'（データ要確認）':''}`,project.id);
     showSystemNotification(project);
   }
 
@@ -271,7 +307,8 @@
       const meta = card.querySelector('.meta');
       const badge = document.createElement('div');
       badge.className = 'completion-badge';
-      badge.textContent = '✓ 試験完了';
+      const status=completionStatus(project);
+      badge.textContent = status.drafts.length||status.pending.length ? '✓ 実作業完了・データ要確認' : '✓ 試験完了';
       if(meta) meta.insertAdjacentElement('beforebegin',badge); else card.appendChild(badge);
     });
   }
