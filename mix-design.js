@@ -376,7 +376,7 @@
       } else if (r.naturalWaterMeasurements.length) {
         moistureCheck.textContent = `自然含水比 ${r.naturalWaterContent.toFixed(1)} % ｜ ${r.naturalWaterMeasurements.length}点平均`;
       } else {
-        moistureCheck.textContent = '1～3点入力できます。1点だけでも保存できます。';
+        moistureCheck.textContent = '0～3点入力できます。原土の含水比試験と併用する場合は空欄のまま保存できます。';
       }
     }
 
@@ -455,7 +455,7 @@
 
           <div class="mix-natural-water">
             <div class="mix-natural-water-head">
-              <div><strong>自然含水比 wn</strong><small>最大3点・1点だけでも可</small></div>
+              <div><strong>自然含水比 wn</strong><small>任意入力・最大3点</small></div>
               <div class="mix-moisture-average"><span>平均</span><strong id="mixNaturalWaterAverage">—</strong></div>
             </div>
             <div class="mix-moisture-table-wrap">
@@ -472,7 +472,7 @@
                 ${moistureRow(3)}
               </div>
             </div>
-            <div id="mixNaturalWaterCheck" class="mass-check">1～3点入力できます。1点だけでも保存できます。</div>
+            <div id="mixNaturalWaterCheck" class="mass-check">0～3点入力できます。原土の含水比試験と併用する場合は空欄のまま保存できます。</div>
             <div id="mixLegacyNaturalWater" class="mix-help hidden"></div>
           </div>
 
@@ -671,10 +671,7 @@
         : `自然含水比の${badNaturalRow.index}行目の質量関係を確認してください。`);
       return;
     }
-    if (!r.naturalWaterMeasurements.length && legacyWn === null) {
-      alert('自然含水比を1点以上入力してください。');
-      return;
-    }
+    // 原土の含水比試験と併用する場合は全行空欄でも本登録できる。
     if (!cementName) { alert('使用セメントを選択または入力してください。'); return; }
     if (r.moldMass === null || r.moldSoilMass === null || r.soilMass === null || r.soilMass <= 0 || r.wetDensity === null) {
       alert('モールド質量とモールド＋土質量を確認してください。'); return;
