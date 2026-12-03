@@ -62,6 +62,15 @@
       }
       next.grainMassBackup={...(next.grainMassBackup||{}),[name]:String(known)};
     }
+    if(next.draft&&String(next.sample||'')===String(older.sample||'')){
+      const prior=older.draftFields||older.sedimentationInputFields||{};
+      const current=next.draftFields||{};
+      if(String(prior.sedSampleContainerNo||'')===String(current.sedSampleContainerNo||'')
+        &&String(prior.sedStartTime||'')===String(current.sedStartTime||'')){
+        next.draftFields={...current};
+        for(let i=0;i<8;i++){const k='sed_r_'+i;if(!hasMassValue(next.draftFields[k])&&hasMassValue(prior[k]))next.draftFields[k]=prior[k];}
+      }
+    }
     return next;
   }
 
