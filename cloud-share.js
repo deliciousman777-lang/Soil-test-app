@@ -62,6 +62,15 @@
       }
       next.grainMassBackup={...(next.grainMassBackup||{}),[name]:String(known)};
     }
+    if(next.draft&&String(next.sample||'')===String(older.sample||'')){
+      const prior=older.draftFields||older.sedimentationInputFields||{};
+      const current=next.draftFields||{};
+      if(String(prior.sedSampleContainerNo||'')===String(current.sedSampleContainerNo||'')
+        &&String(prior.sedStartTime||'')===String(current.sedStartTime||'')){
+        next.draftFields={...current};
+        for(let i=0;i<8;i++){const k='sed_r_'+i;if(!hasMassValue(next.draftFields[k])&&hasMassValue(prior[k]))next.draftFields[k]=prior[k];}
+      }
+    }
     return next;
   }
 
@@ -177,9 +186,29 @@
         const d=timeOf(x?.createdAt)-timeOf(y?.createdAt);
         return d || String(x?.id||'').localeCompare(String(y?.id||''));
       });
+    // Merge active sedimentation by run identity, not by whole-project timestamp.
+    const runs=new Map();
+    for(const list of [a.sedimentationRuns,b.sedimentationRuns]){
+      for(const run of Array.isArray(list)?list:[]){
+        if(!run?.id)continue;
+        const old=runs.get(run.id);
+        if(!old){runs.set(run.id,clone(run));continue;}
+        const newer=timeOf(run.updatedAt||run.createdAt)>timeOf(old.updatedAt||old.createdAt)
+          ||(timeOf(run.updatedAt||run.createdAt)===timeOf(old.updatedAt||old.createdAt)&&run.status==='finished')?run:old;
+        const older=newer===run?old:run;
+        const result=clone(newer);
+        const identity=r=>[r.projectId,r.startAt||'',r.grainTestId||'',r.fields?.sample||r.sample||'',r.fields?.sedSampleContainerNo||r.sampleContainerNo||''].map(x=>String(x??'')).join('\u0001');
+        if(identity(newer)===identity(older)){
+          result.fields={...(result.fields||{})};
+          for(let i=0;i<8;i++){const k='sed_r_'+i;if(!hasMassValue(result.fields[k])&&hasMassValue(older.fields?.[k]))result.fields[k]=older.fields[k];}
+        }
+        runs.set(run.id,result);
+      }
+    }
+    if(runs.size||Array.isArray(base.sedimentationRuns))base.sedimentationRuns=[...runs.values()].sort((x,y)=>String(x.id).localeCompare(String(y.id)));
     const before=JSON.stringify(Array.isArray(base.tests)?base.tests:[]);
     base.tests=tests;
-    if(JSON.stringify(tests)!==before)base.updatedAt=new Date().toISOString();
+    if(JSON.stringify(tests)!==before||JSON.stringify(base.sedimentationRuns)!==JSON.stringify(primary.sedimentationRuns))base.updatedAt=new Date().toISOString();
     return base;
   }
 

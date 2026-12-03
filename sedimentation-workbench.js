@@ -21,6 +21,34 @@
     const n=new Date(run?.updatedAt||run?.createdAt||0).getTime();
     return Number.isFinite(n)?n:0;
   }
+  const hasReading=v=>v!==null&&v!==undefined&&String(v).trim()!=='';
+  const sameRun=(a,b)=>a?.id===b?.id&&a?.projectId===b?.projectId
+    &&String(a?.startAt||'')===String(b?.startAt||'')
+    &&String(a?.grainTestId||'')===String(b?.grainTestId||'')
+    &&String(a?.fields?.sample||a?.sample||'')===String(b?.fields?.sample||b?.sample||'')
+    &&String(a?.fields?.[SAMPLE_CONTAINER]||a?.sampleContainerNo||'')===String(b?.fields?.[SAMPLE_CONTAINER]||b?.sampleContainerNo||'');
+  function protectReadings(newer,older){
+    if(!sameRun(newer,older))return newer;
+    const fields={...(newer.fields||{})};
+    TIMES.forEach((_,i)=>{const k='sed_r_'+i;if(!hasReading(fields[k])&&hasReading(older.fields?.[k]))fields[k]=older.fields[k];});
+    return {...newer,fields};
+  }
+  let journalWarning=false;
+  function journalRuns(runs){
+    try{
+      for(const r of runs){
+        if(!r?.id||!r.projectId)continue;
+        const readings=TIMES.map((_,i)=>String(r.fields?.['sed_r_'+i]??''));
+        if(!readings.some(hasReading))continue;
+        const key='soilnote-sed-reading-history-v1:'+r.projectId+':'+r.id;
+        const history=JSON.parse(localStorage.getItem(key)||'[]');
+        const entry={startAt:r.startAt,grainTestId:r.grainTestId,sample:r.fields?.sample||r.sample,container:r.fields?.[SAMPLE_CONTAINER]||r.sampleContainerNo,readings,at:r.updatedAt||new Date().toISOString()};
+        const prev=history[history.length-1];
+        if(prev&&JSON.stringify({...prev,at:null})===JSON.stringify({...entry,at:null}))continue;
+        history.push(entry);localStorage.setItem(key,JSON.stringify(history));
+      }
+    }catch(error){console.error('沈降測定履歴の保存失敗',error);if(!journalWarning){journalWarning=true;alert('沈降の履歴バックアップを保存できませんでした。測定値を紙にも記録してください。');}}
+  }
   function mergeRunLists(lists){
     const map=new Map();
     lists.forEach(list=>(Array.isArray(list)?list:[]).forEach(run=>{
@@ -30,8 +58,8 @@
       const incoming=runStamp(run),previous=runStamp(old);
       if(!old||incoming>previous
         ||(incoming===previous&&run.status==='finished'&&old.status!=='finished')){
-        map.set(key,run);
-      }
+        map.set(key,old?protectReadings(run,old):run);
+      }else if(old){map.set(key,protectReadings(old,run));}
     }));
     return [...map.values()].sort((a,b)=>String(a.id).localeCompare(String(b.id)));
   }
@@ -54,6 +82,7 @@
       if(!existing.some(old=>String(old.id)===String(run.id)))next.push(run);
     }
     const unified=mergeRunLists([next]);
+    journalRuns([...localRuns(),...unified]);
     localStorage.setItem(STORAGE_KEY,JSON.stringify(unified));
     let changed=false;
     const projects=Array.isArray(state?.data?.projects)?state.data.projects:[];
@@ -173,12 +202,23 @@
       runs.push(run);
       form.dataset.sedRunId=run.id;
     }
+    if(opts.startNow&&TIMES.some((_,i)=>hasReading(run.fields?.['sed_r_'+i]))){
+      alert('この沈降分析にはすでに測定値があります。開始時刻と測定値を保護するため再開始しません。新しい試験は別の試料として登録してください。');
+      return null;
+    }
     run.projectId=p.id;
     if(editId)run.grainTestId=editId;
     form.dataset.sedRunId=run.id;
     run.projectName=p.name||run.projectName||'';
     run.constructionCardNo=p.constructionCardNo||run.constructionCardNo||'';
-    run.fields=serializeForm();
+    const previousFields=run.fields||{};
+    const nextFields=serializeForm();
+    const sameSample=String(previousFields.sample||run.sample||'')===String(nextFields.sample||'')&&String(previousFields[SAMPLE_CONTAINER]||run.sampleContainerNo||'')===String(nextFields[SAMPLE_CONTAINER]||'');
+    if(sameSample&&!opts.startNow){
+      TIMES.forEach((_,i)=>{const k='sed_r_'+i;if(hasReading(previousFields[k])&&(!hasReading(nextFields[k])||opts.readingKey!==k))nextFields[k]=previousFields[k];});
+    }
+    journalRuns([run]);
+    run.fields=nextFields;
     run.sample=String(run.fields.sample||'').trim();
     run.sampleContainerNo=String(run.fields[SAMPLE_CONTAINER]||'').trim();
     run.cylinderNo=String(run.fields.cylinderNo||'').trim();
@@ -220,6 +260,11 @@
       const existing=current()?.tests?.find(t=>t.type==='grain'&&t.id===state?.editingTestId);
       if(existing&&(existing.sedimentation?.valid
         ||(existing.draft&&readingsComplete(existing.draftFields))))return;
+    }
+    if(/^sed_r_[0-7]$/.test(event?.target?.name||'')&&event.isTrusted&&hasReading(event.target.value)&&Number.isFinite(Number(event.target.value))){
+      const run=ensureRun({readingKey:event.target.name});
+      if(event.type==='change'&&run&&readingsComplete(run.fields))autoSaveCompletedSedimentation(run);
+      return;
     }
     // Immediately back up the 24-hour field, even before the user taps Save
     // or navigates away. Finalize when the input is committed or settles.
@@ -267,7 +312,7 @@
       const container=String(form.elements[SAMPLE_CONTAINER]?.value||'').trim();
       if(!sample){alert('試料名 / No. を入力してください。');form.elements.sample?.focus();return;}
       if(!container){alert('取り違え防止のため「沈降分析前 試料容器No.」を入力してください。');form.elements[SAMPLE_CONTAINER]?.focus();return;}
-      ensureRun({startNow:true});
+      if(!ensureRun({startNow:true}))return;
       alert('沈降分析を開始しました。画面を閉じても「⏱ 沈降進行中」から続けられます。');
     });
   }
@@ -321,6 +366,32 @@
     root.innerHTML=runs.length?runs.map(workbenchCard).join(''):'<div class="empty compact"><strong>進行中の沈降分析はありません</strong><span>粒度試験で「沈降分析を行う」をONにして開始してください。</span></div>';
   }
 
+  function showReadingHistory(){
+    const prefix='soilnote-sed-reading-history-v1:';
+    const lines=[];
+    try{
+      for(let i=0;i<localStorage.length;i++){
+        const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;
+        const ids=key.slice(prefix.length).split(':');
+        const project=projectById(ids[0]);
+        const rows=JSON.parse(localStorage.getItem(key)||'[]');
+        for(const h of rows){
+          lines.push([project?.name||ids[0],h.sample||'', '容器 '+(h.container||''),h.startAt?'開始 '+new Date(h.startAt).toLocaleString():'開始未記録',h.at?'記録 '+new Date(h.at).toLocaleString():'',...TIMES.map((t,j)=>t+'分 '+(h.readings?.[j]||'—'))].join(' ｜ '));
+        }
+      }
+    }catch(error){alert('履歴を読み出せませんでした。端末データは削除していません。');return;}
+    let dialog=document.getElementById('sedReadingHistoryDialog');
+    if(!dialog){
+      dialog=document.createElement('dialog');dialog.id='sedReadingHistoryDialog';dialog.className='wide-dialog';
+      const title=document.createElement('h2');title.textContent='端末の沈降測定履歴';
+      const note=document.createElement('p');note.textContent='入力時の記録です。訂正前の値も含みます。復旧する場合は元の試料・開始時刻と照合してください。';
+      const area=document.createElement('textarea');area.id='sedReadingHistoryText';area.readOnly=true;area.rows=14;area.style.width='100%';
+      const close=document.createElement('button');close.type='button';close.textContent='閉じる';close.addEventListener('click',()=>dialog.close());
+      dialog.append(title,note,area,close);document.body.appendChild(dialog);
+    }
+    dialog.querySelector('textarea').value=lines.length?lines.join('\n\n'):'この端末には更新後の測定履歴がまだありません。';
+    if(!dialog.open)dialog.showModal();
+  }
   function injectWorkbench(){
     if(!document.getElementById('openSedWorkbenchBtn')){
       const top=document.querySelector('.topbar');
@@ -336,6 +407,8 @@
       d.innerHTML=`<div class="dialog-head"><div><p class="eyebrow">SEDIMENTATION</p><h2>沈降分析・進行中</h2></div><button type="button" class="icon-btn" id="closeSedWorkbench">×</button></div><p class="hint">工事件名を切り替えず、ここで複数試料の次の浮ひょう読みを直接記録できます。期限が近い順に並びます。</p><div id="sedWorkbenchList" class="sed-workbench-list"></div>`;
       document.body.appendChild(d);
       d.querySelector('#closeSedWorkbench').addEventListener('click',()=>d.close());
+      const history=document.createElement('button');history.type='button';history.className='ghost';history.textContent='端末の測定履歴';history.addEventListener('click',showReadingHistory);
+      d.querySelector('#sedWorkbenchList').insertAdjacentElement('beforebegin',history);
     }
     if(!document.getElementById('sedWorkbenchStyles')){
       const s=document.createElement('style');s.id='sedWorkbenchStyles';s.textContent=`
@@ -514,6 +587,7 @@
     const runs=loadRuns();const run=runById(runId,runs);if(!run)return;
     const text=String(value||'').trim();if(!text)return;
     const n=Number(text);if(!Number.isFinite(n)){alert('浮ひょうの読みを数値で入力してください。');return;}
+    journalRuns([run]);
     run.fields=run.fields||{};run.fields[`sed_r_${index}`]=text;run.updatedAt=new Date().toISOString();
     if(!run.startAt){run.startAt=new Date(Date.now()-Number(TIMES[index])*60000).toISOString();run.status='active';}
     saveRuns(runs);
@@ -527,6 +601,7 @@
 
   function startExisting(runId){
     const runs=loadRuns();const run=runById(runId,runs);if(!run)return;
+    journalRuns([run]);
     run.startAt=new Date().toISOString();run.status='active';run.updatedAt=new Date().toISOString();
     const now=new Date();const hh=String(now.getHours()).padStart(2,'0'),mm=String(now.getMinutes()).padStart(2,'0');run.fields=run.fields||{};run.fields.sedStartTime=`${hh}:${mm}`;
     saveRuns(runs);renderWorkbench();updateWorkbenchButton();
