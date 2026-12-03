@@ -202,6 +202,10 @@
       runs.push(run);
       form.dataset.sedRunId=run.id;
     }
+    if(opts.startNow&&TIMES.some((_,i)=>hasReading(run.fields?.['sed_r_'+i]))){
+      alert('この沈降分析にはすでに測定値があります。開始時刻と測定値を保護するため再開始しません。新しい試験は別の試料として登録してください。');
+      return null;
+    }
     run.projectId=p.id;
     if(editId)run.grainTestId=editId;
     form.dataset.sedRunId=run.id;
@@ -308,7 +312,7 @@
       const container=String(form.elements[SAMPLE_CONTAINER]?.value||'').trim();
       if(!sample){alert('試料名 / No. を入力してください。');form.elements.sample?.focus();return;}
       if(!container){alert('取り違え防止のため「沈降分析前 試料容器No.」を入力してください。');form.elements[SAMPLE_CONTAINER]?.focus();return;}
-      ensureRun({startNow:true});
+      if(!ensureRun({startNow:true}))return;
       alert('沈降分析を開始しました。画面を閉じても「⏱ 沈降進行中」から続けられます。');
     });
   }
@@ -362,6 +366,32 @@
     root.innerHTML=runs.length?runs.map(workbenchCard).join(''):'<div class="empty compact"><strong>進行中の沈降分析はありません</strong><span>粒度試験で「沈降分析を行う」をONにして開始してください。</span></div>';
   }
 
+  function showReadingHistory(){
+    const prefix='soilnote-sed-reading-history-v1:';
+    const lines=[];
+    try{
+      for(let i=0;i<localStorage.length;i++){
+        const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;
+        const ids=key.slice(prefix.length).split(':');
+        const project=projectById(ids[0]);
+        const rows=JSON.parse(localStorage.getItem(key)||'[]');
+        for(const h of rows){
+          lines.push([project?.name||ids[0],h.sample||'', '容器 '+(h.container||''),h.startAt?'開始 '+new Date(h.startAt).toLocaleString():'開始未記録',h.at?'記録 '+new Date(h.at).toLocaleString():'',...TIMES.map((t,j)=>t+'分 '+(h.readings?.[j]||'—'))].join(' ｜ '));
+        }
+      }
+    }catch(error){alert('履歴を読み出せませんでした。端末データは削除していません。');return;}
+    let dialog=document.getElementById('sedReadingHistoryDialog');
+    if(!dialog){
+      dialog=document.createElement('dialog');dialog.id='sedReadingHistoryDialog';dialog.className='wide-dialog';
+      const title=document.createElement('h2');title.textContent='端末の沈降測定履歴';
+      const note=document.createElement('p');note.textContent='入力時の記録です。訂正前の値も含みます。復旧する場合は元の試料・開始時刻と照合してください。';
+      const area=document.createElement('textarea');area.id='sedReadingHistoryText';area.readOnly=true;area.rows=14;area.style.width='100%';
+      const close=document.createElement('button');close.type='button';close.textContent='閉じる';close.addEventListener('click',()=>dialog.close());
+      dialog.append(title,note,area,close);document.body.appendChild(dialog);
+    }
+    dialog.querySelector('textarea').value=lines.length?lines.join('\n\n'):'この端末には更新後の測定履歴がまだありません。';
+    if(!dialog.open)dialog.showModal();
+  }
   function injectWorkbench(){
     if(!document.getElementById('openSedWorkbenchBtn')){
       const top=document.querySelector('.topbar');
@@ -377,6 +407,8 @@
       d.innerHTML=`<div class="dialog-head"><div><p class="eyebrow">SEDIMENTATION</p><h2>沈降分析・進行中</h2></div><button type="button" class="icon-btn" id="closeSedWorkbench">×</button></div><p class="hint">工事件名を切り替えず、ここで複数試料の次の浮ひょう読みを直接記録できます。期限が近い順に並びます。</p><div id="sedWorkbenchList" class="sed-workbench-list"></div>`;
       document.body.appendChild(d);
       d.querySelector('#closeSedWorkbench').addEventListener('click',()=>d.close());
+      const history=document.createElement('button');history.type='button';history.className='ghost';history.textContent='端末の測定履歴';history.addEventListener('click',showReadingHistory);
+      d.querySelector('#sedWorkbenchList').insertAdjacentElement('beforebegin',history);
     }
     if(!document.getElementById('sedWorkbenchStyles')){
       const s=document.createElement('style');s.id='sedWorkbenchStyles';s.textContent=`
