@@ -182,6 +182,12 @@
         if(!String(fields[name]??'').trim())fields[name]=old;
       }
     }
+    if(cfg.type==='grain'&&test&&String(test.sample||'').trim()===sample&&fields.useSedimentation){
+      const old=test.draftFields||test.sedimentationInputFields||{};
+      if(String(old.sedSampleContainerNo||'')===String(fields.sedSampleContainerNo||'')){
+        for(let i=0;i<8;i++){const k='sed_r_'+i;if(!hasMassValue(fields[k])&&hasMassValue(old[k]))fields[k]=old[k];}
+      }
+    }
     const grainMassBackup=cfg.type==='grain'?protectGrainMassDraft(fields,test):null;
     const draftExtra=cfg.type==='unconfined-compression'?window.SoilNoteUnconfinedDraft?.snapshot?.():null;
 
