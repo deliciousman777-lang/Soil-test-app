@@ -21,6 +21,34 @@
     const n=new Date(run?.updatedAt||run?.createdAt||0).getTime();
     return Number.isFinite(n)?n:0;
   }
+  const hasReading=v=>v!==null&&v!==undefined&&String(v).trim()!=='';
+  const sameRun=(a,b)=>a?.id===b?.id&&a?.projectId===b?.projectId
+    &&String(a?.startAt||'')===String(b?.startAt||'')
+    &&String(a?.grainTestId||'')===String(b?.grainTestId||'')
+    &&String(a?.fields?.sample||a?.sample||'')===String(b?.fields?.sample||b?.sample||'')
+    &&String(a?.fields?.[SAMPLE_CONTAINER]||a?.sampleContainerNo||'')===String(b?.fields?.[SAMPLE_CONTAINER]||b?.sampleContainerNo||'');
+  function protectReadings(newer,older){
+    if(!sameRun(newer,older))return newer;
+    const fields={...(newer.fields||{})};
+    TIMES.forEach((_,i)=>{const k='sed_r_'+i;if(!hasReading(fields[k])&&hasReading(older.fields?.[k]))fields[k]=older.fields[k];});
+    return {...newer,fields};
+  }
+  let journalWarning=false;
+  function journalRuns(runs){
+    try{
+      for(const r of runs){
+        if(!r?.id||!r.projectId)continue;
+        const readings=TIMES.map((_,i)=>String(r.fields?.['sed_r_'+i]??''));
+        if(!readings.some(hasReading))continue;
+        const key='soilnote-sed-reading-history-v1:'+r.projectId+':'+r.id;
+        const history=JSON.parse(localStorage.getItem(key)||'[]');
+        const entry={startAt:r.startAt,grainTestId:r.grainTestId,sample:r.fields?.sample||r.sample,container:r.fields?.[SAMPLE_CONTAINER]||r.sampleContainerNo,readings,at:r.updatedAt||new Date().toISOString()};
+        const prev=history[history.length-1];
+        if(prev&&JSON.stringify({...prev,at:null})===JSON.stringify({...entry,at:null}))continue;
+        history.push(entry);localStorage.setItem(key,JSON.stringify(history));
+      }
+    }catch(error){console.error('沈降測定履歴の保存失敗',error);if(!journalWarning){journalWarning=true;alert('沈降の履歴バックアップを保存できませんでした。測定値を紙にも記録してください。');}}
+  }
   function mergeRunLists(lists){
     const map=new Map();
     lists.forEach(list=>(Array.isArray(list)?list:[]).forEach(run=>{
@@ -30,8 +58,8 @@
       const incoming=runStamp(run),previous=runStamp(old);
       if(!old||incoming>previous
         ||(incoming===previous&&run.status==='finished'&&old.status!=='finished')){
-        map.set(key,run);
-      }
+        map.set(key,old?protectReadings(run,old):run);
+      }else if(old){map.set(key,protectReadings(old,run));}
     }));
     return [...map.values()].sort((a,b)=>String(a.id).localeCompare(String(b.id)));
   }
@@ -54,6 +82,7 @@
       if(!existing.some(old=>String(old.id)===String(run.id)))next.push(run);
     }
     const unified=mergeRunLists([next]);
+    journalRuns([...localRuns(),...unified]);
     localStorage.setItem(STORAGE_KEY,JSON.stringify(unified));
     let changed=false;
     const projects=Array.isArray(state?.data?.projects)?state.data.projects:[];
@@ -178,7 +207,14 @@
     form.dataset.sedRunId=run.id;
     run.projectName=p.name||run.projectName||'';
     run.constructionCardNo=p.constructionCardNo||run.constructionCardNo||'';
-    run.fields=serializeForm();
+    const previousFields=run.fields||{};
+    const nextFields=serializeForm();
+    const sameSample=String(previousFields.sample||run.sample||'')===String(nextFields.sample||'')&&String(previousFields[SAMPLE_CONTAINER]||run.sampleContainerNo||'')===String(nextFields[SAMPLE_CONTAINER]||'');
+    if(sameSample&&!opts.startNow){
+      TIMES.forEach((_,i)=>{const k='sed_r_'+i;if(hasReading(previousFields[k])&&(!hasReading(nextFields[k])||opts.readingKey!==k))nextFields[k]=previousFields[k];});
+    }
+    journalRuns([run]);
+    run.fields=nextFields;
     run.sample=String(run.fields.sample||'').trim();
     run.sampleContainerNo=String(run.fields[SAMPLE_CONTAINER]||'').trim();
     run.cylinderNo=String(run.fields.cylinderNo||'').trim();
@@ -220,6 +256,11 @@
       const existing=current()?.tests?.find(t=>t.type==='grain'&&t.id===state?.editingTestId);
       if(existing&&(existing.sedimentation?.valid
         ||(existing.draft&&readingsComplete(existing.draftFields))))return;
+    }
+    if(/^sed_r_[0-7]$/.test(event?.target?.name||'')&&event.isTrusted&&hasReading(event.target.value)&&Number.isFinite(Number(event.target.value))){
+      const run=ensureRun({readingKey:event.target.name});
+      if(event.type==='change'&&run&&readingsComplete(run.fields))autoSaveCompletedSedimentation(run);
+      return;
     }
     // Immediately back up the 24-hour field, even before the user taps Save
     // or navigates away. Finalize when the input is committed or settles.
@@ -514,6 +555,7 @@
     const runs=loadRuns();const run=runById(runId,runs);if(!run)return;
     const text=String(value||'').trim();if(!text)return;
     const n=Number(text);if(!Number.isFinite(n)){alert('浮ひょうの読みを数値で入力してください。');return;}
+    journalRuns([run]);
     run.fields=run.fields||{};run.fields[`sed_r_${index}`]=text;run.updatedAt=new Date().toISOString();
     if(!run.startAt){run.startAt=new Date(Date.now()-Number(TIMES[index])*60000).toISOString();run.status='active';}
     saveRuns(runs);
@@ -527,6 +569,7 @@
 
   function startExisting(runId){
     const runs=loadRuns();const run=runById(runId,runs);if(!run)return;
+    journalRuns([run]);
     run.startAt=new Date().toISOString();run.status='active';run.updatedAt=new Date().toISOString();
     const now=new Date();const hh=String(now.getHours()).padStart(2,'0'),mm=String(now.getMinutes()).padStart(2,'0');run.fields=run.fields||{};run.fields.sedStartTime=`${hh}:${mm}`;
     saveRuns(runs);renderWorkbench();updateWorkbenchButton();
