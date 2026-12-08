@@ -204,11 +204,10 @@
     const lock=activeLock;
     if(!lock)return true;
     // A confirmed takeover requires reopening against the latest shared data.
-    if(lock.conflicted)return false;
-    if(!lock.renewing){
+    if(!lock.conflicted&&!lock.renewing){
       lock.renewing=(async()=>{
         let result;
-        try{result=await acquireLock(lock.projectId,lock.testId,true);}
+        try{result=shareCode()===lock.code?await acquireLock(lock.projectId,lock.testId,true):{acquired:false,error:new Error('share code changed')};}
         catch(error){result={acquired:false,error};}
         if(activeLock!==lock)return false;
         if(result.acquired&& !result.localOnly&&shareCode()===lock.code)return true;
@@ -225,7 +224,7 @@
         return false;
       })().finally(()=>{lock.renewing=null;});
     }
-    const ok=await lock.renewing;
+    const ok=lock.conflicted?false:await lock.renewing;
     if(!ok&&showLoss&&activeLock===lock){
       const saved=backupForm(lock,activeDialog?.querySelector('form'));
       window.alert((lock.conflicted?'別の端末がこの試験を編集中です。共有データを上書きしないため、相手の作業終了後に開き直してください。':'編集ロックを確認できませんでした。通信状態を確認して、もう一度保存してください。')+'\n'+(saved?'入力値はこの端末に退避しました。開き直した場合は「端末退避データを復元」を使用できます。':'端末への退避に失敗しました。画面を閉じず、入力値を控えてください。'));
