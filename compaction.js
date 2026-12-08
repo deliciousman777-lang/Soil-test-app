@@ -113,7 +113,7 @@
   function voice(name){return `<div class="voice-input"><input name="${name}" inputmode="decimal" autocomplete="off"><button type="button" class="mic" data-compaction-voice="${name}" aria-label="音声入力">🎤</button></div>`;}
 
   function waterDetail(i,j){
-    return `<div class="comp-water-card"><div class="specimen-head"><strong>含水比 ${j}</strong><span id="compW_${i}_${j}">— %</span></div><label>容器No.<input name="waterNo_${i}_${j}" autocomplete="off"></label><div class="comp-water-grid"><label>容器＋湿潤土 ma (g)${voice(`waterMa_${i}_${j}`)}</label><label>容器＋乾燥土 mb (g)${voice(`waterMb_${i}_${j}`)}</label><label>容器 mc (g)${voice(`waterMc_${i}_${j}`)}</label></div></div>`;
+    return `<div class="comp-water-card"><div class="specimen-head"><strong>含水比 ${j}</strong><span id="compW_${i}_${j}">— %</span></div><label>容器No.<input name="waterNo_${i}_${j}" inputmode="numeric" autocomplete="off"></label><div class="comp-water-grid"><label>容器＋湿潤土 ma (g)${voice(`waterMa_${i}_${j}`)}</label><label>容器＋乾燥土 mb (g)${voice(`waterMb_${i}_${j}`)}</label><label>容器 mc (g)${voice(`waterMc_${i}_${j}`)}</label></div></div>`;
   }
 
   function pointCard(i){

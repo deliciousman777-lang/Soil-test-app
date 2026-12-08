@@ -18,6 +18,8 @@
   let heartbeatTimer = null;
   let refreshTimer = null;
   let lastLocks = [];
+  let opening=false;
+  let pendingRelease=Promise.resolve();
   const bypassButtons = new WeakSet();
   const bypassForms = new WeakSet();
 
@@ -116,7 +118,7 @@
       return {acquired:false,error};
     }
     const row=Array.isArray(data)?data[0]:data;
-    if(!row)return {acquired:false};
+    if(!row)return {acquired:false,error:new Error('empty lock response')};
     return {
       acquired:!!row.acquired,
       holderName:String(row.holder_name||''),
@@ -127,9 +129,9 @@
 
   async function releaseLock(lock=activeLock){
     if(!lock)return;
-    if(activeLock===lock)activeLock=null;
-    stopHeartbeat();
-    const code=shareCode();
+    if(activeLock===lock){activeLock=null;stopHeartbeat();}
+    if(lock.renewing)await lock.renewing.catch(()=>{});
+    const code=lock.code||shareCode();
     if(!code)return;
     try{
       await rpc('soilnote_lock_release',{
@@ -151,37 +153,104 @@
     if(heartbeatTimer){clearInterval(heartbeatTimer);heartbeatTimer=null;}
   }
 
+  function backupKey(lock){
+    return 'soilnote-edit-recovery-v1:'+JSON.stringify([lock.code,lock.projectId,lock.testId]);
+  }
+
+  function isActiveForm(form){
+    return !!(activeLock&&activeDialog?.open&&activeDialog.contains(form));
+  }
+
+  function backupForm(lock,form){
+    if(!form)return false;
+    try{
+      const fields=[...form.elements].filter(el=>el.name&&['INPUT','SELECT','TEXTAREA'].includes(el.tagName)&&!['file','button','submit','reset','password'].includes(el.type)).map(el=>({
+        name:el.name,type:el.type,value:el.value,checked:el.checked,manual:el.dataset.manual
+      }));
+      localStorage.setItem(backupKey(lock),JSON.stringify({formId:form.id,fields,at:new Date().toISOString()}));
+      return true;
+    }catch(error){console.error('[SoilNote Lock] recovery',error);return false;}
+  }
+
+  function addRecoveryButton(lock,dialog){
+    const form=dialog.querySelector('form');
+    const actions=form?.querySelector('.dialog-actions');
+    if(!actions)return;
+    actions.querySelector('[data-lock-recovery]')?.remove();
+    let backup;
+    try{backup=JSON.parse(localStorage.getItem(backupKey(lock))||'null');}catch{return;}
+    if(!backup||backup.formId!==form.id||!Array.isArray(backup.fields))return;
+    const button=document.createElement('button');
+    button.type='button';button.className='ghost';button.dataset.lockRecovery='1';button.textContent='端末退避データを復元';
+    button.addEventListener('click',()=>{
+      if(activeLock!==lock||!dialog.open)return;
+      if(!window.confirm('端末に退避した入力値（'+new Date(backup.at).toLocaleString('ja-JP')+'）を画面に復元しますか？ 現在の共有データと異なる場合があります。保存前に必ず内容を確認してください。'))return;
+      for(const field of backup.fields){
+        const controls=[...form.elements].filter(el=>el.name===field.name&&el.type===field.type);
+        for(const el of controls){
+          if(el.type==='radio'){if(el.value===field.value)el.checked=field.checked;}
+          else if(el.type==='checkbox')el.checked=field.checked;
+          else el.value=field.value;
+          if(field.manual!==undefined)el.dataset.manual=field.manual;
+        }
+      }
+      form.dispatchEvent(new Event('input',{bubbles:true}));
+      form.dispatchEvent(new Event('change',{bubbles:true}));
+    });
+    actions.prepend(button);
+  }
+
   async function renewActiveLock(showLoss=true){
     const lock=activeLock;
     if(!lock)return true;
-    const result=await acquireLock(lock.projectId,lock.testId,true);
-    if(result.acquired)return true;
-    activeLock=null;
-    stopHeartbeat();
-    if(showLoss){
-      const who=result.holderName?`${result.holderName}さんが`:'別の端末が';
-      window.alert(`編集権限が切り替わりました。\n${who}この試験を編集中です。\nこの画面からの保存はできません。`);
+    // A confirmed takeover requires reopening against the latest shared data.
+    if(!lock.conflicted&&!lock.renewing){
+      lock.renewing=(async()=>{
+        let result;
+        try{result=shareCode()===lock.code?await acquireLock(lock.projectId,lock.testId,true):{acquired:false,error:new Error('share code changed')};}
+        catch(error){result={acquired:false,error};}
+        if(activeLock!==lock)return false;
+        if(result.acquired&& !result.localOnly&&shareCode()===lock.code)return true;
+        const other=!!result.holderDeviceId&&result.holderDeviceId!==deviceId();
+        if(other){
+          lock.conflicted=true;
+          stopHeartbeat();
+          const form=activeDialog?.querySelector('form');
+          backupForm(lock,form);
+          refreshLocks();
+        }
+        // Network errors, missing responses and expired leases are not a change of editor.
+        // Keep the lock target and the form; the next heartbeat or save can retry.
+        return false;
+      })().finally(()=>{lock.renewing=null;});
     }
-    if(activeDialog?.open){
-      activeDialog.querySelectorAll('input,select,textarea').forEach(el=>{el.disabled=true;});
-      activeDialog.querySelectorAll('button[type="submit"],button[value="default"]').forEach(el=>{el.disabled=true;});
+    const ok=lock.conflicted?false:await lock.renewing;
+    if(!ok&&showLoss&&activeLock===lock){
+      const saved=backupForm(lock,activeDialog?.querySelector('form'));
+      window.alert((lock.conflicted?'別の端末がこの試験を編集中です。共有データを上書きしないため、相手の作業終了後に開き直してください。':'編集ロックを確認できませんでした。通信状態を確認して、もう一度保存してください。')+'\n'+(saved?'入力値はこの端末に退避しました。開き直した場合は「端末退避データを復元」を使用できます。':'端末への退避に失敗しました。画面を閉じず、入力値を控えてください。'));
     }
-    await refreshLocks();
-    return false;
+    return ok;
   }
 
-  function attachDialogRelease(){
-    setTimeout(()=>{
-      const dialogs=[...document.querySelectorAll('dialog[open]')].filter(d=>d.id!=='cloudShareDialog');
-      activeDialog=dialogs[dialogs.length-1]||null;
-      if(!activeDialog)return;
-      const d=activeDialog;
-      const onClose=()=>{
-        if(activeDialog===d)activeDialog=null;
-        releaseLock();
-      };
-      d.addEventListener('close',onClose,{once:true});
-    },0);
+  async function beforeSave(form){
+    if(!isActiveForm(form))return true;
+    const lock=activeLock;
+    const ok=await renewActiveLock(true);
+    return ok&&activeLock===lock&&isActiveForm(form)&&currentProjectId()===lock.projectId;
+  }
+  window.SoilNoteEditLock={isActiveForm,beforeSave};
+
+  function attachDialogRelease(lock){
+    const dialogs=[...document.querySelectorAll('dialog[open]')].filter(d=>d.id!=='cloudShareDialog');
+    activeDialog=dialogs[dialogs.length-1]||null;
+    if(!activeDialog){pendingRelease=releaseLock(lock);return;}
+    const d=activeDialog;
+    d.addEventListener('close',()=>{
+      if(activeLock!==lock)return;
+      if(activeDialog===d)activeDialog=null;
+      pendingRelease=releaseLock(lock);
+    },{once:true});
+    setTimeout(()=>{if(activeLock===lock&&d.open)addRecoveryButton(lock,d);},0);
   }
 
   async function handleEditClick(e){
@@ -195,7 +264,15 @@
     e.preventDefault();
     e.stopImmediatePropagation();
 
-    const result=await acquireLock(target.projectId,target.testId,false);
+    if(opening||activeLock)return;
+    opening=true;
+    let result;
+    try{
+      await pendingRelease;
+      if(currentProjectId()!==target.projectId||!button.isConnected)return;
+      result=await acquireLock(target.projectId,target.testId,false);
+    }catch(error){window.alert('編集ロックの通信に失敗しました。もう一度お試しください。');return;}
+    finally{opening=false;}
     if(!result.acquired){
       if(!result.cancelled&&!result.error){
         const who=result.holderName||'別のユーザー';
@@ -205,16 +282,16 @@
       return;
     }
 
-    activeLock={projectId:target.projectId,testId:target.testId};
+    activeLock={projectId:target.projectId,testId:target.testId,code:shareCode()};
     startHeartbeat();
     bypassButtons.add(button);
     button.click();
-    attachDialogRelease();
+    attachDialogRelease(activeLock);
     refreshLocks();
   }
 
   async function handleSubmit(e){
-    if(!activeLock||!shareCode())return;
+    if(!activeLock)return;
     const form=e.target;
     if(!(form instanceof HTMLFormElement))return;
     if(activeDialog&&!activeDialog.contains(form))return;
@@ -223,7 +300,7 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     const submitter=e.submitter||null;
-    const ok=await renewActiveLock(true);
+    const ok=await beforeSave(form);
     if(!ok)return;
     bypassForms.add(form);
     if(submitter&&typeof form.requestSubmit==='function')form.requestSubmit(submitter);
@@ -281,11 +358,11 @@
       document.addEventListener('submit',handleSubmit,true);
       document.addEventListener('visibilitychange',async()=>{
         if(document.visibilityState==='visible'){
-          if(activeLock)await renewActiveLock(true);
+          if(activeLock)await renewActiveLock(false);
           await refreshLocks();
         }
       });
-      window.addEventListener('focus',()=>{if(activeLock)renewActiveLock(true);refreshLocks();});
+      window.addEventListener('focus',()=>{if(activeLock)renewActiveLock(false);refreshLocks();});
       startRefresh();
       await refreshLocks();
     }catch(err){console.error('[SoilNote Lock] boot',err);}
