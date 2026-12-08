@@ -144,7 +144,11 @@
     return false;
   }
 
-  function saveDraft(form,cfg){
+  async function saveDraft(form,cfg){
+    // Guard every partial-save path, including the dry-mass shortcut and Enter.
+    const guard=window.SoilNoteEditLock;
+    if(guard?.isActiveForm(form)&&!await guard.beforeSave(form))return;
+    if(!document.getElementById(cfg.dialog)?.open)return;
     if(cfg.type==='unconfined-compression'&&window.SoilNoteUnconfinedDraft?.savePartial){
       window.SoilNoteUnconfinedDraft.savePartial();return;
     }
